@@ -205,6 +205,7 @@ describe('vim.ui', function()
     it('gx on a help tag opens URL', function()
       n.command('helptags $VIMRUNTIME/doc')
       n.command('help nvim.txt')
+      n.command('redraw')
 
       local link_ns = n.api.nvim_create_namespace('nvim.help.urls')
       local tag = n.api.nvim_buf_get_extmarks(0, link_ns, 0, -1, {
