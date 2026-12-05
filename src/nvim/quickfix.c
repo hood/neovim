@@ -297,6 +297,11 @@ enum { QF_WINHEIGHT = 10, };  ///< default height for quickfix window
 static char *qf_last_bufname = NULL;
 static bufref_T qf_last_bufref = { NULL, 0, 0 };
 
+// Getting the full name of a file can be slow, remember it for the next entry.
+// Cleared when adding entries starts, since a relative name depends on the cwd.
+static char *qf_last_fname = NULL;
+static char *qf_last_fullname = NULL;
+
 static garray_T qfga;
 
 /// Get a growarray to buffer text in.  Shared between various commands to avoid
@@ -1135,6 +1140,7 @@ static int qf_init_ext(qf_info_T *qi, int qf_idx, const char *restrict efile, bu
 
   // Do not used the cached buffer, it may have been wiped out.
   XFREE_CLEAR(qf_last_bufname);
+  qf_clear_fullname_cache();
 
   qf_alloc_fields(&fields);
   if (qf_setup_state(&state, enc, efile, tv, buf, lnumfirst, lnumlast) == FAIL) {
@@ -1902,6 +1908,12 @@ void check_quickfix_busy(void)
 }
 #endif
 
+static void qf_clear_fullname_cache(void)
+{
+  XFREE_CLEAR(qf_last_fname);
+  XFREE_CLEAR(qf_last_fullname);
+}
+
 /// Add an entry to the end of the list of errors.
 ///
 /// @param  qfl      quickfix list entry
@@ -1944,7 +1956,12 @@ static int qf_add_entry(qf_list_T *qfl, char *dir, char *fname, char *module, in
     buf = buflist_findnr(qfp->qf_fnum);
   }
   if (fname != NULL) {
-    fullname = fix_fname(fname);
+    if (qf_last_fname == NULL || strcmp(fname, qf_last_fname) != 0) {
+      qf_clear_fullname_cache();
+      qf_last_fname = xstrdup(fname);
+      qf_last_fullname = fix_fname(fname);
+    }
+    fullname = qf_last_fullname;
   }
   qfp->qf_fname = NULL;
   if (buf != NULL && buf->b_ffname != NULL && fullname != NULL) {
@@ -1955,7 +1972,6 @@ static int qf_add_entry(qf_list_T *qfl, char *dir, char *fname, char *module, in
       }
     }
   }
-  xfree(fullname);
   qfp->qf_text = xstrdup(mesg);
   qfp->qf_lnum = lnum;
   qfp->qf_end_lnum = end_lnum;
@@ -5870,6 +5886,7 @@ void ex_vimgrep(exarg_T *eap)
   }
 
   incr_quickfix_busy();
+  qf_clear_fullname_cache();
 
   bool redraw_for_dummy = false;
   buf_T *first_match_buf = NULL;
@@ -6776,6 +6793,8 @@ static int qf_add_entries(qf_info_T *qi, int qf_idx, list_T *list, char *title, 
   int retval = OK;
   bool valid_entry = false;
 
+  qf_clear_fullname_cache();
+
   // If there's an entry selected in the quickfix list, remember its location
   // (file, line, column), so we can select the nearest entry in the updated
   // quickfix list.
@@ -7624,6 +7643,7 @@ void ex_helpgrep(exarg_T *eap)
   }
 
   incr_quickfix_busy();
+  qf_clear_fullname_cache();
 
   // Check for a specified language
   char *const lang = check_help_lang(eap->arg);
