@@ -353,6 +353,27 @@ describe(':help', function()
     eq(1002, fn.win_getid())
   end)
 
+  it('g== runs the code block under the cursor', function()
+    clear({ args_rm = { '-u' }, args = { '--clean' } })
+    api.nvim_buf_set_lines(0, 0, -1, false, {
+      'foo >lua',
+      '    vim.g.ran = 1',
+      '<',
+      'bar >vim',
+      '    let g:ran = 2',
+      '<',
+    })
+    command('set filetype=help')
+    cursor(0, { 2, 0 })
+    command('normal g==')
+    eq(1, api.nvim_get_var('ran'))
+    -- Code blocks are found again after a change.
+    api.nvim_buf_set_lines(0, 0, 3, false, {})
+    cursor(0, { 2, 0 })
+    command('normal g==')
+    eq(2, api.nvim_get_var('ran'))
+  end)
+
   it('multibyte help tags work #23975', function()
     mkdir('Xhelptags')
     finally(function()

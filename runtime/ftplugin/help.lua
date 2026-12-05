@@ -108,71 +108,40 @@ local function runnables()
       end
     end
   end
-
-  vim.keymap.set('n', 'g==', function()
-    local pos = vim.api.nvim_win_get_cursor(0)[1]
-    local code_block = code_blocks[pos]
-    if not code_block then
-      vim.print('No code block found')
-    elseif code_block.lang == 'lua\n' then
-      vim.cmd.lua(code_block.code)
-    elseif code_block.lang == 'vim\n' then
-      vim.cmd(code_block.code)
-    end
-  end, { buf = 0 })
+  return code_blocks
 end
 
--- Retry once if the buffer has changed during the iteration of the code
--- blocks. See #36574.
-if not pcall(runnables) then
-  runnables()
-end
+---@type table<integer, { lang: string, code: string }>?, integer?
+local code_blocks, code_blocks_tick
+
+vim.keymap.set('n', 'g==', function()
+  if code_blocks_tick ~= vim.b.changedtick then
+    -- Retry once if the buffer has changed during the iteration of the code
+    -- blocks. See #36574.
+    local ok, res = pcall(runnables)
+    code_blocks = ok and res or runnables()
+    code_blocks_tick = vim.b.changedtick
+  end
+  local pos = vim.api.nvim_win_get_cursor(0)[1]
+  local code_block = assert(code_blocks)[pos]
+  if not code_block then
+    vim.print('No code block found')
+  elseif code_block.lang == 'lua\n' then
+    vim.cmd.lua(code_block.code)
+  elseif code_block.lang == 'vim\n' then
+    vim.cmd(code_block.code)
+  end
+end, { buf = 0 })
 
 local url_ns = vim.api.nvim_create_namespace('nvim.help.urls')
-local function urls()
-  local filepath = vim.fs.normalize(vim.api.nvim_buf_get_name(0))
-
-  if vim.fs.relpath(assert(vim.env.VIMRUNTIME), filepath) ~= nil then
-    local base = 'https://neovim.io/doc/user/helptag/?tag='
-    local query = vim.treesitter.query.parse(
-      'vimdoc',
-      [[
-    ((optionlink) @helplink)
-    (taglink
-      text: (_) @helplink)
-    (tag
-      text: (_) @helplink)
-    ]]
-    )
-
-    vim.api.nvim_buf_clear_namespace(0, url_ns, 0, -1)
-    local root = parser:parse()[1]:root()
-    for _, match, _ in query:iter_matches(root, 0, 0, -1) do
-      for id, nodes in pairs(match) do
-        if query.captures[id] == 'helplink' then
-          for _, node in ipairs(nodes) do
-            local start_line, start_col, end_line, end_col = node:range()
-            local tag = vim.treesitter.get_node_text(node, 0)
-            vim.api.nvim_buf_set_extmark(0, url_ns, start_line, start_col, {
-              end_line = end_line,
-              end_col = end_col,
-              url = base .. vim.uri.encode(tag),
-            })
-          end
-        end
-      end
-    end
-  end
-end
-
--- Retry once if the buffer has changed during the iteration of the code
--- blocks. See #36574.
-if not pcall(urls) then
-  urls()
-end
+require('vim._core.help').set_urls(
+  vim.api.nvim_get_current_buf(),
+  url_ns,
+  vim.fs.relpath(assert(vim.env.VIMRUNTIME), bufname) ~= nil
+)
 
 vim.b.undo_ftplugin = (vim.b.undo_ftplugin or '')
   .. '\n sil! exe "nunmap <buffer> gO" | sil! exe "nunmap <buffer> g=="'
   .. '\n sil! exe "nunmap <buffer> ]]" | sil! exe "nunmap <buffer> [["'
-  .. ('\n call v:lua.vim.api.nvim_buf_clear_namespace(0, %d, 0, -1)'):format(url_ns)
+  .. ("\n call v:lua.require('vim._core.help').set_urls(bufnr(), %d, v:false)"):format(url_ns)
 vim.b.undo_ftplugin = vim.b.undo_ftplugin .. ' | call v:lua.vim.treesitter.stop()'

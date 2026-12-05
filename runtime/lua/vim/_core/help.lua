@@ -551,4 +551,83 @@ function M.gen_tags(dir, include_index_tag)
   end
 end
 
+--- Rows per chunk of a help buffer that gets its URLs at once.
+local url_chunk = 100
+
+--- Help buffers that get URLs, with the chunks that have them.
+--- @type table<integer, table<integer, true>>
+local url_bufs = {}
+
+--- @type vim.treesitter.Query?
+local url_query
+
+--- @param buf integer
+--- @param ns integer
+--- @param chunk integer
+local function add_urls(buf, ns, chunk)
+  url_query = url_query
+    or vim.treesitter.query.parse(
+      'vimdoc',
+      [[
+    ((optionlink) @helplink)
+    (taglink
+      text: (_) @helplink)
+    (tag
+      text: (_) @helplink)
+    ]]
+    )
+  local base = 'https://neovim.io/doc/user/helptag/?tag='
+  local srow, erow = chunk * url_chunk, (chunk + 1) * url_chunk
+  local root = assert(vim.treesitter.get_parser(buf, 'vimdoc')):parse()[1]:root()
+  for _, match in url_query:iter_matches(root, buf, srow, erow) do
+    for _, nodes in pairs(match) do
+      for _, node in ipairs(nodes) do
+        local start_line, start_col, end_line, end_col = node:range()
+        if start_line >= srow and start_line < erow then
+          local tag = vim.treesitter.get_node_text(node, buf)
+          vim.api.nvim_buf_set_extmark(buf, ns, start_line, start_col, {
+            end_line = end_line,
+            end_col = end_col,
+            url = base .. vim.uri.encode(tag),
+          })
+        end
+      end
+    end
+  end
+end
+
+--- Sets the "url" of help tags and links in `buf`, as their lines are drawn.
+--- @param buf integer
+--- @param ns integer
+--- @param enable boolean
+function M.set_urls(buf, ns, enable)
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  url_bufs[buf] = enable and {} or nil
+  if not enable then
+    return
+  end
+  vim.api.nvim_set_decoration_provider(ns, {
+    on_win = function(_, _, b, topline, botline)
+      local done = url_bufs[b]
+      if done then
+        for chunk = math.floor(topline / url_chunk), math.floor(botline / url_chunk) do
+          if not done[chunk] then
+            done[chunk] = true
+            -- Retry once if the buffer has changed during the iteration. See #36574.
+            if not pcall(add_urls, b, ns, chunk) then
+              add_urls(b, ns, chunk)
+            end
+          end
+        end
+      end
+      return false
+    end,
+  })
+  vim.api.nvim_buf_attach(buf, false, {
+    on_detach = function()
+      url_bufs[buf] = nil
+    end,
+  })
+end
+
 return M
