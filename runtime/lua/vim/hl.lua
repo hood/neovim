@@ -1,5 +1,7 @@
 local api = vim.api
 
+local v_maxcol = vim.v.maxcol
+
 local M = {}
 
 --- Table with default priorities used for highlighting:
@@ -58,8 +60,6 @@ function M.range(buf, ns, hlgroup, start, finish, opts)
   local priority = opts.priority or M.priorities.user
   local timeout = opts.timeout or -1
 
-  local v_maxcol = vim.v.maxcol
-
   local pos1 --- @type [integer, integer, integer, integer]
   if type(start) == 'string' then
     pos1 = vim.fn.getpos(start)
@@ -92,16 +92,13 @@ function M.range(buf, ns, hlgroup, start, finish, opts)
     return
   end
 
-  vim._with({ buf = buf }, function()
-    if pos1[3] ~= v_maxcol then
-      local max_col1 = vim.fn.col({ pos1[2], '$' })
-      pos1[3] = math.min(pos1[3], max_col1)
+  -- Clamp to col('$').
+  for _, pos in ipairs({ pos1, pos2 }) do
+    if pos[3] ~= v_maxcol then
+      local line = api.nvim_buf_get_lines(buf, pos[2] - 1, pos[2], true)[1]
+      pos[3] = math.min(pos[3], #line + 1)
     end
-    if pos2[3] ~= v_maxcol then
-      local max_col2 = vim.fn.col({ pos2[2], '$' })
-      pos2[3] = math.min(pos2[3], max_col2)
-    end
-  end)
+  end
 
   -- For non-blockwise selection, use a single extmark and only compute its bounds.
   local bounds = regtype == 'v' or regtype == 'V'
